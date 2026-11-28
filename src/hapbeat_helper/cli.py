@@ -794,6 +794,10 @@ def _cmd_scene_check(args: argparse.Namespace) -> int:
     if table_problems:
         return _scene_report(args, 1, table_problems, [])
     check = scene_check.check_session(session, table, require_all=args.require_all)
+    # A game project's viewer-edits.json is not used (DEC-114): said, never an error.
+    unused = scene_build.unused_edits_warning(session["lib"], root / scene_build.VIEWER_DIR)
+    if unused:
+        check.warnings.append(unused)
     code = 1 if check.errors else 0
     return _scene_report(
         args, code, check.errors, check.warnings, check, events=len(session["events"]), table=table,

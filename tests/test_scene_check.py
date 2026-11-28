@@ -238,6 +238,22 @@ def test_cli_text_and_project_root(tmp_path, monkeypatch, capsys):
     assert cli.main(["scene", "check", "--session", str(root / "nope.json")]) == 2
 
 
+def test_cli_warns_of_unused_viewer_edits_in_a_game_project(tmp_path, monkeypatch, capsys):
+    # specs/scene-recording.md section 3.5 (DEC-114): a warning, never an error; a video project gets none.
+    session = _session(ALL, levels=RUB_LEVELS)
+    root = _project(tmp_path, session)
+    viewer = root / "Saved" / "HapticViewer"
+    viewer.mkdir(parents=True)
+    (viewer / "viewer-edits.json").write_text(json.dumps({"schema_version": 1, "firings": [{"of": {"name": "roar", "t": 4.0}, "gain": 0.6}]}), encoding="utf-8")
+    monkeypatch.chdir(root)
+    assert cli.main(["scene", "check", "--session", "session.json"]) == 0
+    assert "1 per-firing override(s)" in capsys.readouterr().err
+    session["lib"]["kind"] = "video"
+    (root / "session.json").write_text(json.dumps(session), encoding="utf-8")
+    assert cli.main(["scene", "check", "--session", "session.json"]) == 0
+    assert "per-firing override" not in capsys.readouterr().err
+
+
 def test_cli_without_a_cue_table_yet(tmp_path, monkeypatch, capsys):
     root = _project(tmp_path, _session([{"frame": 1, "cue": "lightning"}]))
     (root / "Haptics" / "cues.json").unlink()

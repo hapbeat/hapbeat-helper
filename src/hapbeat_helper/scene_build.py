@@ -5,7 +5,12 @@ Input is the recording's ``session.json`` (``hapbeat-contracts``
 or a constant-fps video). Output goes to ``<project>/Saved/HapticViewer/``
 (section 3): ``full_replay.mp4`` (H.264 yuv420p, constant ``fps``, no audio),
 ``viewer-data.json`` and ``viewer-lib.json``. Other files there
-(``studio-scene-ui.json`` ...) are left alone.
+(``studio-scene-ui.json``, ``viewer-edits.json``, ``versions/`` ...) are left alone.
+
+``viewer-lib.json`` is the session's ``lib`` as it is, its ``kind`` too (section 3.1, DEC-114;
+absent = ``"game"``). ``viewer-edits.json`` (Studio's per-firing overrides, section 3.5) is used
+only in a ``"video"`` project: a game project that has some gets a warning (never an error;
+the file is kept).
 
 Checks use the standard library only (no jsonschema dependency).
 """
@@ -25,6 +30,9 @@ from hapbeat_helper.cue_table import AT_VALUES, CUE_NAME, CUE_REF, in_range, is_
 
 VIEWER_DIR = Path("Saved") / "HapticViewer"
 VIDEO_NAME = "full_replay.mp4"
+EDITS_NAME = "viewer-edits.json"
+# viewer-lib.json `kind` (section 3.1, DEC-114); absent = "game".
+PROJECT_KINDS = ("game", "video")
 PROJECT_NAME = re.compile(r"^[a-z][a-z0-9-]*$")
 LEVEL_COLUMN = re.compile(r"^[a-z][a-z0-9_]*:(level|rate)(:(left|right))?$")
 COLOR = re.compile(r"^#[0-9a-fA-F]{6}$")
@@ -142,7 +150,29 @@ def validate_viewer_lib(lib: Any, label: str = "lib") -> list[str]:
     for key in ("import_command", "record_command"):
         if key in lib and not isinstance(lib[key], str):
             err.append(f"{label}.{key} must be a string")
+    if "kind" in lib and lib["kind"] not in PROJECT_KINDS:
+        err.append(f"{label}.kind must be one of {', '.join(PROJECT_KINDS)}")
     return err
+
+
+def unused_edits_warning(lib: Any, viewer_dir: Path) -> str | None:
+    """The warning for a game project (``kind`` absent or ``"game"``) whose ``viewer-edits.json``
+    has overrides: Studio and the players do not use them there (section 3.5, DEC-114). None otherwise
+    (a video project, no file, no entries, a file that does not read)."""
+    if not _is_record(lib) or lib.get("kind", "game") != "game":
+        return None
+    path = Path(viewer_dir) / EDITS_NAME
+    try:
+        firings = json.loads(path.read_text(encoding="utf-8-sig")).get("firings")
+    except (OSError, ValueError, AttributeError):
+        return None
+    if not isinstance(firings, list) or not firings:
+        return None
+    return (
+        f"{path} has {len(firings)} per-firing override(s) that a game project does not use "
+        f'(viewer-lib kind "game"; they apply only with "kind": "video"). '
+        "Scene edits in a game project go into the cue table. The file is kept."
+    )
 
 
 def validate_levels(levels: Any, label: str = "levels") -> list[str]:
@@ -461,6 +491,9 @@ def build(
         )
     write_json(out_dir / "viewer-data.json", build_viewer_data(session, count))
     write_json(out_dir / "viewer-lib.json", session["lib"])
+    unused = unused_edits_warning(session["lib"], out_dir)
+    if unused:
+        warnings.append(unused)
     if frames_dir is not None and not keep_frames:
         remove_frames(frames_dir)
     return BuildResult(out_dir=out_dir, frames=count, events=len(session["events"]), warnings=warnings)

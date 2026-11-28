@@ -5,9 +5,16 @@
 
 ## [Unreleased]
 
-hapbeat-contracts の `specs/cue-table.md`（ブランチ `feat/scene-pan-rate`、DEC-113。未リリース）に従う。
+hapbeat-contracts の `specs/cue-table.md`（ブランチ `feat/scene-pan-rate`、DEC-113。未リリース）と
+`specs/scene-recording.md`（ブランチ `feat/scene-game-edits`、DEC-114。未リリース）に従う。
 
 ### Added
+
+- `scene build`・`scene session`・`scene check`: `viewer-lib.json`（`session.json` の `lib`）の
+  `kind`（`game` が既定、`video`）を検証し、`scene build` はそのまま写す（無ければ書かない）。
+  `kind` が `game` のプロジェクトの `Saved/HapticViewer/viewer-edits.json` に発生ごとの上書きがあれば、
+  使われないことを警告する（誤りにはしない。ファイルは消さない）。ゲームのプロジェクトで Scene で
+  直した強さは cue 表の倍率に入る。
 
 - `cues validate`・`scene check`: cue 表の触覚の route の左右比 `pan`（−1..1）と再生速度 `rate`
   （0.25..4）、ループの cue の route の `panMap`・`rateMap`（`levelMap` と同じ形で、範囲はそれぞれ

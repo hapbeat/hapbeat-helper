@@ -17,6 +17,7 @@ from hapbeat_helper import cli, scene_build
 from hapbeat_helper.scene_build import (
     build_viewer_data,
     pad_levels,
+    unused_edits_warning,
     validate_session,
     validate_viewer_lib,
 )
@@ -50,6 +51,33 @@ def test_fixture_session_and_libs_are_valid():
     assert validate_session(s["session"]) == []
     assert validate_viewer_lib(s["viewer_lib_minimal"]) == []
     assert validate_viewer_lib(s["viewer_lib_layers"]) == []
+    assert validate_viewer_lib(s["viewer_lib_video"]) == []
+
+
+def test_viewer_lib_kind():
+    # specs/scene-recording.md section 3.1 (DEC-114): absent = game, game, video; nothing else.
+    lib = _sample()["viewer_lib_minimal"]
+    for kind in ("game", "video"):
+        assert validate_viewer_lib({**lib, "kind": kind}) == []
+    for kind in ("Game", "movie", None, 1):
+        assert validate_viewer_lib({**lib, "kind": kind}) == ["lib.kind must be one of game, video"]
+
+
+def test_unused_edits_warning(tmp_path):
+    lib = _sample()["viewer_lib_minimal"]
+    edits = tmp_path / "viewer-edits.json"
+    assert unused_edits_warning(lib, tmp_path) is None  # no file
+    edits.write_text(json.dumps({"schema_version": 1, "firings": []}), encoding="utf-8")
+    assert unused_edits_warning(lib, tmp_path) is None  # no entries
+    edits.write_text(json.dumps({"schema_version": 1, "firings": [{"of": {"name": "roar", "t": 4.0}, "gain": 0.6}] * 2}), encoding="utf-8")
+    message = unused_edits_warning(lib, tmp_path)
+    assert message is not None and "2 per-firing override(s)" in message and '"kind": "video"' in message
+    assert unused_edits_warning({**lib, "kind": "game"}, tmp_path) == message
+    assert unused_edits_warning({**lib, "kind": "video"}, tmp_path) is None
+    edits.write_text("{not json", encoding="utf-8")
+    assert unused_edits_warning(lib, tmp_path) is None
+    # Never touched.
+    assert edits.read_text(encoding="utf-8") == "{not json"
 
 
 def test_session_problems():
@@ -140,6 +168,7 @@ def test_build_writes_three_files_and_keeps_ui(tmp_path, monkeypatch, capsys):
     assert ui.read_text(encoding="utf-8") == '{"panels": 1}\n'
     assert (out / "notes.txt").read_text(encoding="utf-8") == "keep"
     assert not folder.exists()  # deleted without --keep-frames
+    assert "per-firing override" not in capsys.readouterr().err
     assert not (out / "full_replay.tmp.mp4").exists()
 
 
@@ -154,6 +183,28 @@ def test_build_keep_frames_and_project_root(tmp_path, monkeypatch):
     data = json.loads((tmp_path / "Saved" / "HapticViewer" / "viewer-data.json").read_text(encoding="utf-8"))
     assert data["frames"] == 3
     assert data["levels"]["rows"] == [[0, 0], [0, 0.4], [0, 0.9]]
+
+
+@needs_ffmpeg
+def test_build_copies_kind_and_warns_of_unused_edits(tmp_path, monkeypatch, capsys):
+    # viewer-lib.json is the session's lib, kind too (absent stays absent = game); a game project's
+    # viewer-edits.json is kept and said to be unused (DEC-114).
+    session, _ = _project(tmp_path, [0, 1, 2])
+    out = tmp_path / "Saved" / "HapticViewer"
+    out.mkdir(parents=True)
+    edits_text = json.dumps({"schema_version": 1, "firings": [{"of": {"name": "roar", "t": 4.0}, "gain": 0.6}]})
+    (out / "viewer-edits.json").write_text(edits_text, encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
+    assert cli.main(["scene", "build", "--session", str(session), "--keep-frames"]) == 0
+    assert "1 per-firing override(s)" in capsys.readouterr().err
+    assert "kind" not in json.loads((out / "viewer-lib.json").read_text(encoding="utf-8"))
+    assert (out / "viewer-edits.json").read_text(encoding="utf-8") == edits_text
+    doc = json.loads(session.read_text(encoding="utf-8"))
+    doc["lib"]["kind"] = "video"
+    session.write_text(json.dumps(doc), encoding="utf-8")
+    assert cli.main(["scene", "build", "--session", str(session), "--keep-frames"]) == 0
+    assert "per-firing override" not in capsys.readouterr().err
+    assert json.loads((out / "viewer-lib.json").read_text(encoding="utf-8"))["kind"] == "video"
 
 
 def test_build_rejects_invalid_session(tmp_path, capsys):
