@@ -25,7 +25,7 @@ from pathlib import Path
 from typing import Any
 
 from hapbeat_helper.cue_inventory import normalize_name
-from hapbeat_helper.cue_table import is_level_map
+from hapbeat_helper.cue_table import MAP_RANGES, is_output_map
 
 SDK_PACKAGE = "com.hapbeat.sdk"
 EVENT_MAP_SCRIPT = "HapbeatEventMap"
@@ -35,7 +35,12 @@ TRIGGER_SUFFIXES = (".unity", ".prefab", ".controller")
 # HapticMode / BindingCurveType / BindingOutputParameter (Runtime/HapbeatEventEntry.cs, HapbeatParameterBinding.cs).
 MODE_STREAM_CLIP = "1"
 CURVE_TYPES = {"0": "linear", "1": "easeIn", "2": "easeOut", "3": "exponential", "4": "custom"}
-OUTPUT_GAIN, OUTPUT_PAN = "0", "1"
+OUTPUT_GAIN, OUTPUT_PAN, OUTPUT_RATE = "0", "1", "2"
+# Binding output -> (its name in the SDK, the cue-table route map it becomes; DEC-113).
+OUTPUT_MAPS = {OUTPUT_GAIN: ("StreamGain", "levelMap"), OUTPUT_PAN: ("StreamPan", "panMap"), OUTPUT_RATE: ("StreamRate", "rateMap")}
+# What a binding reads (its input): the cue table has one input per loop, so a pan / rate map is written only from
+# the strength binding's input (or the entry's only binding).
+BINDING_INPUT_FIELDS = ("ownerObjectName", "sourceTransformPath", "sourceProperty", "inputMin", "inputMax")
 SCRIPTABLE_OBJECT_FILE_ID = "11400000"
 FORCE_TEXT = "2"
 # Unity writes floats with 7 significant digits; tangents are compared with this tolerance.
@@ -587,28 +592,39 @@ class _Scanner:
             return None
         return _rel(path, self.root)
 
-    def level_map(self, entry: dict, loop: bool, label: str) -> dict | None:
+    def binding_maps(self, entry: dict, loop: bool, label: str) -> dict:
+        """The entry's StreamGain / StreamPan / StreamRate bindings -> levelMap / panMap / rateMap (section 10.4 rule 2).
+
+        A one-shot entry's bindings are left out. A pan / rate map is written only when its binding reads the same
+        input (source, range) as the strength binding, or is the entry's only binding (the cue table has one loop input).
+        """
         bindings = entry.get("bindings")
         bindings = [b for b in bindings if isinstance(b, dict)] if isinstance(bindings, list) else []
-        if any(str(b.get("outputParameter")) == OUTPUT_PAN for b in bindings):
-            self.warn(f"{label}: has a StreamPan binding (not part of the cue table)")
+        out: dict[str, dict] = {}
         gains = [b for b in bindings if str(b.get("outputParameter")) == OUTPUT_GAIN]
-        if not gains:
-            return None
-        if not loop:
-            self.warn(f"{label}: StreamGain binding on a one-shot entry (left out)")
-            return None
-        maps = []
-        for b in gains:
-            lm, reason = binding_level_map(b)
-            if lm is None:
-                self.warn(f"{label}: StreamGain binding left out of levelMap: {reason}")
-                return None
-            maps.append(lm)
-        if any(json.dumps(m, sort_keys=True) != json.dumps(maps[0], sort_keys=True) for m in maps):
-            self.warn(f"{label}: its StreamGain bindings differ; levelMap left out")
-            return None
-        return maps[0]
+        for output, (sdk_name, key) in OUTPUT_MAPS.items():
+            these = [b for b in bindings if str(b.get("outputParameter")) == output]
+            if not these:
+                continue
+            if not loop:
+                self.warn(f"{label}: {sdk_name} binding on a one-shot entry (left out)")
+                continue
+            if key != "levelMap" and not (len(bindings) == 1 or (gains and all(_same_input(b, gains[0]) for b in these + gains))):
+                self.warn(f"{label}: {sdk_name} binding reads another input than the StreamGain binding; {key} left out")
+                continue
+            maps = []
+            for b in these:
+                m, reason = binding_map(b, key)
+                if m is None:
+                    self.warn(f"{label}: {sdk_name} binding left out of {key}: {reason}")
+                    break
+                maps.append(m)
+            else:
+                if any(json.dumps(m, sort_keys=True) != json.dumps(maps[0], sort_keys=True) for m in maps):
+                    self.warn(f"{label}: its {sdk_name} bindings differ; {key} left out")
+                else:
+                    out[key] = maps[0]
+        return out
 
     def events(self) -> tuple[list[dict], list[dict]]:
         referenced = {r.map_guid for r in self.refs}
@@ -661,9 +677,7 @@ class _Scanner:
                     ev["clip_gain"] = _num(clip_gain)
                 elif clip_gain >= 0:
                     self.warn(f"{label}: _cachedManifestClipGain {clip_gain} is not 0..1 (left out)")
-                lm = self.level_map(entry, loop, label)
-                if lm is not None:
-                    ev["levelMap"] = lm
+                ev.update(self.binding_maps(entry, loop, label))
                 ev["where"] = sorted({r.where for r in refs if r.entry_id == entry_id})
                 if not stream:
                     category = str(entry.get("category", ""))
@@ -676,8 +690,22 @@ class _Scanner:
         return maps_out, events
 
 
+def _same_input(a: dict, b: dict) -> bool:
+    return all(str(a.get(f, "")) == str(b.get(f, "")) for f in BINDING_INPUT_FIELDS)
+
+
 def binding_level_map(binding: dict) -> tuple[dict | None, str]:
-    """A StreamGain binding preset -> levelMap (cue-table section 5.6) over the normalized input 0..1.
+    """A StreamGain binding preset -> levelMap (binding_map)."""
+    return binding_map(binding, "levelMap")
+
+
+# The output a map leaves out as its intercept (section 5.6: levelMap / panMap 0, rateMap 1).
+_INTERCEPT_DEFAULTS = {"levelMap": 0, "panMap": 0, "rateMap": 1}
+
+
+def binding_map(binding: dict, key: str) -> tuple[dict | None, str]:
+    """A StreamGain / StreamPan / StreamRate binding preset -> levelMap / panMap / rateMap (cue-table section 5.6)
+    over the normalized input 0..1.
 
     The binding maps its source to 0..1 (clamped), applies the curve and lerps outputMin..outputMax.
     Linear / EaseIn / EaseOut are exact; a Custom curve is exact when every segment's tangents give one
@@ -698,13 +726,14 @@ def binding_level_map(binding: dict) -> tuple[dict | None, str]:
     else:
         return None, f"curve type {kind or binding.get('curveType')} has no levelMap shape"
     values = [(t, lo + v * (hi - lo)) for t, v in nodes]
-    if any(not 0 <= y <= 4 for _, y in values):
-        return None, "outputs outside 0..4"
+    r_lo, r_hi = MAP_RANGES[key]
+    if any(not r_lo <= y <= r_hi for _, y in values):
+        return None, f"outputs outside {_num(r_lo)}..{_num(r_hi)}"
     lm: dict[str, Any] = {"points": [[_num(t), _num(y)] for t, y in values[1:]]}
-    if _num(values[0][1]) != 0:
+    if _num(values[0][1]) != _INTERCEPT_DEFAULTS[key]:
         lm["intercept"] = _num(values[0][1])
     lm["curve"] = curve
-    if not is_level_map(lm):
+    if not is_output_map(lm, key):
         return None, "the curve does not give 1-16 increasing points"
     return lm, ""
 
@@ -779,8 +808,9 @@ def wiring_markdown(inv: dict) -> str:
             + (f", clip_gain: {ev['clip_gain']}" if "clip_gain" in ev else "")
         )
         lines.append(f"- wav: `{ev['wav']}`" if ev.get("wav") else "- wav: (none)")
-        if ev.get("levelMap"):
-            lines.append(f"- levelMap: `{json.dumps(ev['levelMap'])}`")
+        for key in ("levelMap", "panMap", "rateMap"):
+            if ev.get(key):
+                lines.append(f"- {key}: `{json.dumps(ev[key])}`")
         if ev.get("note"):
             lines.append(f"- note: {ev['note']}")
         if ev.get("where"):

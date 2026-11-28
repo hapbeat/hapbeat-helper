@@ -40,6 +40,26 @@ VARIATION_RANGES = {"gainJitterDb": (0, 12), "pitchJitterSt": (0, 12), "rateJitt
 LEVEL_MAP_KEYS = ("points", "intercept", "curve")
 LEVEL_MAP_MAX_POINTS = 16
 EMIT_KEYS = ("during", "intervalSec", "jitterPct")
+# The output ranges of a route's maps (cue-table section 5.6, DEC-113): levelMap, panMap, rateMap.
+MAP_RANGES = {"levelMap": (0, 4), "panMap": (-1, 1), "rateMap": (0.25, 4)}
+# A route's fixed pan / rate (section 4.4) and the map that replaces it.
+PAN_RANGE, RATE_RANGE = MAP_RANGES["panMap"], MAP_RANGES["rateMap"]
+ROUTE_MAPS = (("pan", "panMap", PAN_RANGE), ("rate", "rateMap", RATE_RANGE))
+
+
+def map_rule(key: str) -> str:
+    lo, hi = MAP_RANGES[key]
+    r = f"{_fmt(lo)}..{_fmt(hi)}"
+    return (
+        f"{{points: [[input > 0, output {r}], ...] (1-16, inputs increasing), "
+        f"intercept?: {r}, curve?: " + " | ".join(CURVES) + "}"
+    )
+
+
+def _fmt(x: float) -> str:
+    return str(int(x)) if float(x).is_integer() else str(x)
+
+
 LEVEL_MAP_RULE = (
     "{points: [[input > 0, output 0..4], ...] (1-16, inputs increasing), "
     "intercept?: 0..4, curve?: " + " | ".join(CURVES) + "}"
@@ -68,6 +88,12 @@ def _non_empty_list(value: Any) -> bool:
 
 def is_level_map(value: Any) -> bool:
     """cue-table section 5.6: points 1-16, inputs > 0 increasing, outputs 0..4."""
+    return is_output_map(value, "levelMap")
+
+
+def is_output_map(value: Any, key: str) -> bool:
+    """A levelMap / panMap / rateMap (section 5.6): levelMap's shape, outputs and intercept in MAP_RANGES[key]."""
+    lo, hi = MAP_RANGES[key]
     if not _is_record(value) or any(k not in LEVEL_MAP_KEYS for k in value):
         return False
     points = value.get("points")
@@ -77,10 +103,10 @@ def is_level_map(value: Any) -> bool:
     for p in points:
         if not isinstance(p, list) or len(p) != 2 or not is_number(p[0]) or not is_number(p[1]):
             return False
-        if p[0] <= last or not in_range(p[1], 0, 4):
+        if p[0] <= last or not in_range(p[1], lo, hi):
             return False
         last = p[0]
-    if "intercept" in value and not in_range(value["intercept"], 0, 4):
+    if "intercept" in value and not in_range(value["intercept"], lo, hi):
         return False
     return "curve" not in value or value["curve"] in CURVES
 
@@ -354,6 +380,17 @@ class _Checker:
             self.add(f"{label}: gain must be 0..2")
         if "levelMap" in route:
             self.check_level_map(cue, label, "route", route["levelMap"])
+        # DEC-113: pan / rate fixed (rules 6), or from the loop input through panMap / rateMap (rule 7), not both.
+        for fixed, key, (lo, hi) in ROUTE_MAPS:
+            if fixed in route and not in_range(route[fixed], lo, hi):
+                self.add(f"{label}: {fixed} must be {_fmt(lo)}..{_fmt(hi)}")
+            if key in route:
+                if not self.is_loop_cue(cue):
+                    self.add(f"{label}: route {key} is for loop cues")
+                elif not is_output_map(route[key], key):
+                    self.add(f"{label}: route {key} must be {map_rule(key)}")
+                if fixed in route:
+                    self.add(f"{label}: a route has {fixed} or {key}, not both")
 
     def check_alternates(self, label: str, kind: str, alts: list, starred: list) -> None:
         twice = sorted({x for i, x in enumerate(alts) if alts.index(x) != i})

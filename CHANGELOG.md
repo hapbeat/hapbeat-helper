@@ -3,6 +3,25 @@
 このファイルの形式は [Keep a Changelog](https://keepachangelog.com/ja/1.1.0/) に、
 バージョニングは [Semantic Versioning](https://semver.org/lang/ja/) に従う。
 
+## [Unreleased]
+
+hapbeat-contracts の `specs/cue-table.md`（ブランチ `feat/scene-pan-rate`、DEC-113。未リリース）に従う。
+
+### Added
+
+- `cues validate`・`scene check`: cue 表の触覚の route の左右比 `pan`（−1..1）と再生速度 `rate`
+  （0.25..4）、ループの cue の route の `panMap`・`rateMap`（`levelMap` と同じ形で、範囲はそれぞれ
+  −1..1・0.25..4）を検証する。Map はループの cue だけ、固定の値と Map を一緒に書くのは誤り。
+  イベントの一覧（inventory）の `events[]` の `pan`・`rate`・`panMap`・`rateMap` も同じ規則で検証する。
+- `cues scan`（Unity）: Event Map の項目の StreamPan・StreamRate の binding を `panMap`・`rateMap`
+  として一覧に書く（StreamRate は Unity SDK の binding の出力の 3 つ目）。cue 表のループの入力は 1 つ
+  なので、StreamGain の binding と同じ入力（読む Transform・プロパティ・入力の範囲）を読むときか、
+  その項目の binding がそれ 1 つのときだけ書き、ほかは警告して書かない。今まで StreamPan の binding は
+  「cue 表に入らない」と警告して落としていた。
+- `cues init`: 一覧の `pan`・`rate`（既定の 0・1 は書かない）とループの `panMap`・`rateMap` を
+  route に写す。まとめる条件（cue-table §10.3）にこの 4 つを足し、書かなかった Map を「人が決める
+  こと」に出す。
+
 ## [1.0.0] - 2026-11-06
 
 全製品を 1.0.0 にそろえる版（DEC-096）。通信の規則は hapbeat-contracts `v1.0.0`

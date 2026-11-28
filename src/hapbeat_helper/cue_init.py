@@ -25,6 +25,9 @@ from hapbeat_helper.cue_inventory import cue_of
 from hapbeat_helper.cue_table import AT_VALUES, CUE_NAME, validate_cue_table
 from hapbeat_helper.scene_build import write_json
 
+# The maps a loop item carries to its route (section 10.4 rule 2, DEC-113).
+ROUTE_MAP_KEYS = ("levelMap", "panMap", "rateMap")
+
 POSITIONS = tuple(a for a in AT_VALUES if a.startswith("pos_"))
 HAND_PAIR = frozenset(("pos_l_wrist", "pos_r_wrist"))
 HAND_OF = {"pos_l_wrist": "left", "pos_r_wrist": "right"}
@@ -108,7 +111,8 @@ class _Group:
 
 def _signature(ev: dict, rest: str, digest: str | None) -> str:
     return json.dumps(
-        [rest, ev["loop"], ev["gain"], digest, ev.get("clip_gain", 1), ev.get("levelMap") if ev["loop"] else None],
+        [rest, ev["loop"], ev["gain"], digest, ev.get("clip_gain", 1), ev.get("pan", 0), ev.get("rate", 1),
+         *[ev.get(k) if ev["loop"] else None for k in ROUTE_MAP_KEYS]],
         sort_keys=True,
     )
 
@@ -152,8 +156,8 @@ def _groups(items: list[_Item], table_cues: set[str], plan: Plan) -> list[_Group
         if len(sets) > 1 and any(i.named for i in members):
             sources = ", ".join(i.event["source"] for i in members)
             plan.errors.append(
-                f"{cue}: the items named {cue} cannot be merged (target, gain, WAV, clip_gain or levelMap "
-                f"differ): {sources}"
+                f"{cue}: the items named {cue} cannot be merged (target, gain, WAV, clip_gain, pan, rate or "
+                f"levelMap / panMap / rateMap differ): {sources}"
             )
         elif len(sets) > 1:
             n = 2
@@ -195,8 +199,15 @@ def _route(group: _Group, clip: str) -> dict:
     ev = group.items[0].event
     at = "hand" if group.positions == HAND_PAIR else group.items[0].position
     route: dict[str, Any] = {"clip": clip, "at": at, "gain": min(ev["gain"], MAX_GAIN)}
-    if ev["loop"] and ev.get("levelMap"):
-        route["levelMap"] = copy.deepcopy(ev["levelMap"])
+    # DEC-113: the item's pan / rate (defaults 0 / 1 left out), and on a loop its maps (section 10.4 rule 2).
+    if ev.get("pan", 0) != 0:
+        route["pan"] = ev["pan"]
+    if ev.get("rate", 1) != 1:
+        route["rate"] = ev["rate"]
+    if ev["loop"]:
+        for key in ROUTE_MAP_KEYS:
+            if ev.get(key):
+                route[key] = copy.deepcopy(ev[key])
     return route
 
 
@@ -275,8 +286,9 @@ def plan_inventory(
         reason = _undecided_reason(g)
         if reason:
             plan.undecided.append({"cue": g.cue, "reason": reason})
-            if ev.get("levelMap"):
-                plan.warnings.append(f"{g.cue}: levelMap not written (no route)")
+            unwritten = [k for k in ROUTE_MAP_KEYS if ev.get(k)]
+            if unwritten:
+                plan.warnings.append(f"{g.cue}: {' / '.join(unwritten)} not written (no route)")
             if variant:
                 # A variant with no haptics key would inherit the cue's route and play elsewhere.
                 target["haptics"] = []

@@ -410,6 +410,11 @@ def _cmd_config_show(_args: argparse.Namespace) -> int:
 # ── materials ────────────────────────────────────────────────
 
 
+def _names_a_map(warning: str) -> bool:
+    """An inventory warning about a binding left out of levelMap / panMap / rateMap (the report lists them)."""
+    return any(k in warning for k in ("levelMap", "panMap", "rateMap"))
+
+
 def _material_store():
     from hapbeat_helper import materials
 
@@ -1016,7 +1021,7 @@ def _cmd_cues_init(args: argparse.Namespace) -> int:
     rests = [f"{r['cue']}: the rest of the target ({', '.join(r['rest'])}) is not in the table" for r in plan.target_rest]
     report["warnings"] += rests
     if inventory is not None:
-        report["warnings"] += [f"inventory: {w}" for w in inventory.get("warnings", []) if "levelMap" in w]
+        report["warnings"] += [f"inventory: {w}" for w in inventory.get("warnings", []) if _names_a_map(w)]
         for m in inventory.get("maps", []):
             if not m["referenced"]:
                 report["warnings"].append(f"Event Map {m['path']} is not referenced by any scene / prefab / controller")
@@ -1061,10 +1066,10 @@ def _cmd_cues_init(args: argparse.Namespace) -> int:
             print(f"no change to {config}")
     to_decide = [f"{u['cue']}: haptics undecided ({u['reason']})" for u in plan.undecided]
     to_decide += [f"{r['from']} -> {r['to']} (renamed: {', '.join(r['sources'])})" for r in plan.renamed]
-    to_decide += [w for w in plan.warnings if " limited to " in w or "levelMap not written" in w]
+    to_decide += [w for w in plan.warnings if " limited to " in w or " not written (no route)" in w]
     to_decide += rests
     if inventory is not None:
-        to_decide += [f"inventory: {w}" for w in inventory.get("warnings", []) if "levelMap" in w]
+        to_decide += [f"inventory: {w}" for w in inventory.get("warnings", []) if _names_a_map(w)]
         to_decide += [f"Event Map {m['path']} is not referenced" for m in inventory.get("maps", []) if not m["referenced"]]
         to_decide += [f"{u}: where is empty (fired from code?)" for u in unfired]
     if to_decide:

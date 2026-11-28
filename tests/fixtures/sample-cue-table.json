@@ -36,12 +36,12 @@
     },
     "grab": {
       "sfx": null,
-      "haptics": [{ "clip": "grab", "at": "hand", "gain": 0.8, "alternates": ["purr"] }]
+      "haptics": [{ "clip": "grab", "at": "hand", "gain": 0.8, "pan": -0.5, "rate": 1.25, "alternates": ["purr"] }]
     },
     "rub": {
       "loop": true,
       "sfx": { "sound": "Rub", "volume": 1, "levelMap": { "points": [[0.5, 0.4], [1.5, 1]], "curve": "easeInOut" } },
-      "haptics": [{ "clip": "rub_loop", "at": "hand", "gain": 1, "levelMap": { "points": [[1, 1]], "intercept": 0.1 } }]
+      "haptics": [{ "clip": "rub_loop", "at": "hand", "gain": 1, "levelMap": { "points": [[1, 1]], "intercept": 0.1 }, "panMap": { "points": [[1, 0.5]] }, "rateMap": { "points": [[1, 1.5]], "intercept": 0.8, "curve": "easeOut" } }]
     },
     "purr": {
       "haptics": [{ "at": "pos_neck", "gain": 1, "alternates": ["purr"] }],

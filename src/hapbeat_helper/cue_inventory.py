@@ -15,7 +15,7 @@ import re
 from pathlib import Path
 from typing import Any
 
-from hapbeat_helper.cue_table import CUE_REF, in_range, is_level_map, is_number
+from hapbeat_helper.cue_table import CUE_REF, ROUTE_MAPS, in_range, is_level_map, is_number, is_output_map
 from hapbeat_helper.scene_build import PROJECT_NAME, write_json
 from hapbeat_helper.scene_project import SOURCE
 
@@ -110,6 +110,17 @@ def validate_inventory(inv: Any) -> list[str]:
                 err.append(f"{label}.levelMap is for loop items")
             elif not is_level_map(e["levelMap"]):
                 err.append(f"{label}.levelMap must have the cue-table section 5.6 shape")
+        # DEC-113: the item's pan / rate, or panMap / rateMap on a loop item (not both).
+        for fixed, key, (lo, hi) in ROUTE_MAPS:
+            if fixed in e and not in_range(e[fixed], lo, hi):
+                err.append(f"{label}.{fixed} must be {lo}..{hi}")
+            if key in e:
+                if e.get("loop") is not True:
+                    err.append(f"{label}.{key} is for loop items")
+                elif not is_output_map(e[key], key):
+                    err.append(f"{label}.{key} must have the cue-table section 5.6 shape ({lo}..{hi})")
+                if fixed in e:
+                    err.append(f"{label} has {fixed} or {key}, not both")
         if "where" in e and not (isinstance(e["where"], list) and all(isinstance(w, str) for w in e["where"])):
             err.append(f"{label}.where must be a list of strings")
         if "note" in e and not isinstance(e["note"], str):
